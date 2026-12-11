@@ -40,3 +40,4 @@ mi_proyecto/
     └── integration/                # Pruebas a infra
 ``# asistente_app
 # asistente_app
+# asistente_app
