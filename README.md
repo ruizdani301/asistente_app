@@ -39,3 +39,4 @@ mi_proyecto/
     ├── unit/                       # Pruebas rápidas a domain y application (sin BD)
     └── integration/                # Pruebas a infra
 ``# asistente_app
+# asistente_app
