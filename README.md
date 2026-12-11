@@ -41,3 +41,4 @@ mi_proyecto/
 ``# asistente_app
 # asistente_app
 # asistente_app
+# asistente_app
