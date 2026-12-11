@@ -1,0 +1,36 @@
+# Secretos y variables de entorno
+.env
+.env.*
+!.env.example
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+ENV/
+
+# Caché y compilados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Empaquetado y builds
+build/
+dist/
+*.egg-info/
+
+# Pruebas y cobertura
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Editores / IDE (si usas VS Code)
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Archivos temporales y del sistema
+*.log
+.DS_Store
