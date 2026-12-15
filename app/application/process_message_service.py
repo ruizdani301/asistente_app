@@ -1,21 +1,30 @@
-import os
+from logging import getLogger
+from pathlib import Path
+
+import httpx
 import requests
-from app.infraestructure.database.repositories import ProcessMessageRepository
-from app import config
+
+from app.config import settings
+from app.domain.ports import AudioTranscriber
+from app.infrastructure.database.repositories import ProcessMessageRepository
+
+logger = getLogger(__name__)
 
 
 class ProcessMessageService:
     """
     Servicio para procesar mensajes recibidos desde el webhook de WhatsApp Cloud API.
     """
-    def __init__(self, message_implement: ProcessMessageRepository):
-        self.message_implement = message_implement
 
-    def enviar_mensaje(self, sender_number: str, number_id: str, text: str) -> dict:
+    def __init__(self, message_implement: ProcessMessageRepository, transcriber: AudioTranscriber):
+        self.message_implement = message_implement
+        self.transcriber = transcriber
+
+    def send_message(self, sender_number: str, number_id: str, text: str) -> dict:
         """Envía un mensaje de texto usando WhatsApp Cloud API."""
-        url = f"https://graph.facebook.com/{config.api_version}/{number_id}/messages"
+        url = f"https://graph.facebook.com/{settings.api_version}/{number_id}/messages"
         headers = {
-            "Authorization": f"Bearer {config.access_token}",
+            "Authorization": f"Bearer {settings.access_token}",
             "Content-Type": "application/json",
         }
         payload = {
@@ -24,102 +33,128 @@ class ProcessMessageService:
             "type": "text",
             "text": {"body": text},
         }
-        respuesta = requests.post(url, headers=headers, json=payload, timeout=10)
-        respuesta.raise_for_status()
-        return respuesta.json()
+        response = requests.post(url, headers=headers, json=payload, timeout=10)
+        response.raise_for_status()
+        return response.json()
 
-    def descargar_audio_whatsapp(self, media_id: str, ruta_destino: str) -> str | None:
+    async def audio_download_whatsapp(
+        self, media_id: str, destination_path: str | Path
+    ) -> str | None:
         """
-        Obtiene la URL del audio desde Meta y lo descarga localmente.
+        Obtiene la URL del audio desde Meta y lo descarga localmente de forma asíncrona.
         """
         headers = {
-            "Authorization": f"Bearer {config.access_token}",
+            "Authorization": f"Bearer {settings.access_token}",
         }
         try:
-            # 1. URL corregida con graph.facebook.com y la barra '/'
-            url_info = f"https://graph.facebook.com/{config.api_version}/{media_id}"
-            respuesta_info = requests.get(url_info, headers=headers, timeout=10)
-            respuesta_info.raise_for_status()
+            async with httpx.AsyncClient(follow_redirects=True) as client:
+                # 1. Obtener la URL temporal del audio desde Meta
+                url_info = (
+                    f"https://graph.facebook.com/{settings.api_version}/{media_id}"
+                )
+                download_response_info = await client.get(
+                    url_info, headers=headers, timeout=10.0
+                )
+                download_response_info.raise_for_status()
 
-            url_descarga = respuesta_info.json().get("url")
+                url_descarga = download_response_info.json().get("url")
+                if not url_descarga:
+                    logger.error(
+                        f"No se encontró URL de descarga para el audio {media_id}."
+                    )
+                    return None
 
-            # 2. Descargar el archivo binario
-            respuesta_archivo = requests.get(url_descarga, headers=headers, timeout=15)
-            respuesta_archivo.raise_for_status()
+                # 2. Descargar el archivo binario
+                response_file = await client.get(
+                    url_descarga, headers=headers, timeout=15.0
+                )
+                response_file.raise_for_status()
 
-            # 3. Asegurar que el directorio exista antes de escribir el archivo
-            os.makedirs(os.path.dirname(ruta_destino), exist_ok=True)
+                # 3. Guardar el archivo en disco
+                path = Path(destination_path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(response_file.content)
 
-            with open(ruta_destino, "wb") as archivo:
-                archivo.write(respuesta_archivo.content)
+            return str(path)
 
-            return ruta_destino
-
-        except requests.exceptions.RequestException as e:
-            print(f"Error al descargar el audio {media_id} de Meta: {e}")
+        except httpx.HTTPError as e:
+            logger.error(f"Error al descargar el audio {media_id} de Meta: {e}")
             return None
 
-    def procesar_audio_background(self, sender_number: str, number_id: str, media_id: str):
+    async def process_audio_background(
+        self, sender_number: str, number_id: str, media_id: str
+    ):
         """
         Tarea en segundo plano: descarga, transcribe, guarda en BD y responde.
         """
-        ruta_audio = f"app/audio/audio_{media_id}.ogg"
+        path_audio = Path("temp") / f"{media_id}.ogg"
 
         try:
-            archivo_descargado = self.descargar_audio_whatsapp(media_id, ruta_audio)
+            archivo_descargado = await self.audio_download_whatsapp(media_id, path_audio)
             if not archivo_descargado:
-                self.enviar_mensaje(sender_number, number_id, "Error al descargar tu audio.")
+                logger.error(
+                    f"No se pudo descargar el audio {media_id} para {sender_number}."
+                )
+                self.send_message(
+                    sender_number, number_id, "Error al descargar tu audio."
+                )
                 return
 
+            logger.info("en el procesamiento de trascripccion")
             # --- AQUÍ LLAMAS A TU FUNCIÓN DE TRANSCRIPCIÓN ---
-            # texto_transcrito = transcribir_audio(ruta_audio)
-            texto_transcrito = "Transcripción de prueba"
-
-            # Guardar en base de datos usando tu repositorio
-            # Nota: Asegúrate de que tu repositorio maneje su propia sesión o sea segura en hilos
-            self.message_implement.save_message({
-                "sender": sender_number,
-                "type": "audio",
-                "content": texto_transcrito
-            })
-
-            self.enviar_mensaje(
-                sender_number,
-                number_id,
-                f"Audio procesado: '{texto_transcrito}'"
+            text_transcription = self.transcriber.transcribe(path_audio)
+            ##### VER TRANSCRIPCCIO ######
+            print(text_transcription)
+            ### VER TRANSCRIPCCION ######   
+            # Guardar en base de datos usando  repositorio
+            self.message_implement.save_message(
+                {
+                    "sender": sender_number,
+                    "type": "audio",
+                    "content": text_transcription,
+                }
             )
+            logger.info(
+                f"Audio {media_id} de {sender_number} procesado y guardado en BD."
+            )
+            #self.send_message(
+            #     sender_number,
+            #     number_id,
+            #     f"Audio procesado: '{texto_transcrito}'",
+            # )
 
         except Exception as e:
-            print(f"Error procesando audio en segundo plano: {e}")
+            logger.error(f"Error procesando audio en segundo plano: {e}")
 
         finally:
             # Limpieza garantizada del archivo temporal
-            if os.path.exists(ruta_audio):
-                os.remove(ruta_audio)
+            if path_audio.exists():
+                path_audio.unlink()
 
-    def process_message(self, data: dict, background_tasks=None):
+    async def process_message(self, data: dict, background_tasks=None):
         """
         Extrae la información del webhook y delega el procesamiento.
         """
+        print(data)
         try:
-            entry = data["entry"][0]
-            changes = entry["changes"][0]
-            value = changes["value"]
+            value = data["entry"][0]["changes"][0]["value"]
+            # metadatos de whastapp bussines account
+            wba_number_id = value["metadata"]["phone_number_id"]
+            wba_phone_number = value["metadata"]["display_phone_number"]
 
             if "messages" in value:
                 message = value["messages"][0]
                 sender_number = message["from"]
                 message_type = message["type"]
-                number_id = value["metadata"]["phone_number_id"]
 
                 if message_type == "text":
                     message_received = message["text"]["body"]
-                    print(f"Mensaje de {sender_number}: {message_received}")
-
-                    self.enviar_mensaje(
+                    # print("Mensaje en process_message")
+                    logger.info("Mensaje ")
+                    self.send_message(
                         sender_number,
-                        number_id,
-                        f"Recibí tu mensaje: '{message_received}'"
+                        wba_number_id,
+                        f"Recibí tu mensaje: '{message_received}'",
                     )
                     return self.message_implement.save_message(data)
 
@@ -130,14 +165,19 @@ class ProcessMessageService:
                     if background_tasks:
                         # Ejecuta en segundo plano para que FastAPI responda 200 OK de inmediato
                         background_tasks.add_task(
-                            self.procesar_audio_background,
+                            self.process_audio_background,
                             sender_number,
-                            number_id,
-                            media_id
+                            wba_number_id,
+                            media_id,
+                        )
+                        logger.info(
+                            f"Tarea en segundo plano añadida para audio {media_id} de {sender_number}."
                         )
                     else:
                         # Fallback síncrono por si se llama sin BackgroundTasks (ej. tests)
-                        self.procesar_audio_background(sender_number, number_id, media_id)
+                        await self.process_audio_background(
+                            sender_number, wba_number_id, media_id
+                        )
 
         except (KeyError, IndexError):
             # Ignorar notificaciones de estado (entregado, leído)

@@ -1,25 +1,52 @@
-from fastapi import APIRouter, Depends, Request, BackgroundTasks
-import requests
-from app.infraestructure.database.session import get_db
-from sqlalchemy.orm import Session
-from app.infraestructure.database.implement.message_implement import MessageImplement
+from logging import getLogger
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+
 from app.application.process_message_service import ProcessMessageService
-import config
+from app.config import settings
+from app.infrastructure.database.implement.message_implement import MessageImplement
+from app.infrastructure.database.session import SessionLocal
+from app.infrastructure.ai.groq_transcriber import GroqTranscriber
+
+logger = getLogger(__name__)
+
 message = APIRouter(tags=["message"])
 
-def register_message(db: Session = Depends(get_db)):
-    repo = MessageImplement(db)
-    return ProcessMessageService(repo)
 
+def register_message() -> ProcessMessageService:
+    repo = MessageImplement(SessionLocal)
+    transcriber = GroqTranscriber(settings.api_key_groq)
+    return ProcessMessageService(repo, transcriber)
+
+
+@message.get("/webhook")
+async def verify_webhook(request: Request):
+    mode = request.query_params.get("hub.mode")
+    token = request.query_params.get("hub.verify_token")
+    challenge = request.query_params.get("hub.challenge")
+
+    if mode == "subscribe" and token == settings.verify_token:
+        logger.info("[API] Webhook verificado correctamente.")
+        return PlainTextResponse(content=challenge or "")
+
+    logger.warning("[API] Verificación de webhook fallida.")
+    raise HTTPException(status_code=403, detail="Token inválido")
 
 
 @message.post("/webhook")
-async def receive_message(request: Request,
-                          background_tasks: BackgroundTasks,
-                          messageservice: ProcessMessageService = Depends(register_message)):
+async def receive_message(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    messageservice: ProcessMessageService = Depends(register_message),
+):
     data = await request.json()
+    logger.info("[API] Webhook recibido en /webhook")
+    logger.info(f"[API] Payload keys: {list(data.keys())}")
     # importar la clase de servicio con el metodo de servicio
     # procesar el mensaje recibido
-    response = messageservice.process_message(data, background_tasks=background_tasks)
+    response = await messageservice.process_message(
+        data, background_tasks=background_tasks
+    )
+    logger.info(f"[API] Respuesta del servicio: {response}")
     return response
-   

@@ -1,16 +1,22 @@
+import logging
+
+import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import uvicorn
 
+from app.infrastructure.database import orm_models  # noqa: F401 - register models
+from app.infrastructure.database.base import Base
+from app.infrastructure.database.session import engine
+from app.interface.api.message import message as message_router
 
-from miseventos.infrastructure.api.routes.user_routes import user_router
-from miseventos.infrastructure.api.routes.verify_auth import auth_router
-from miseventos.infrastructure.persistence.postgresql.models import *
-from miseventos.infrastructure.persistence.postgresql.models.database import (
-    create_tables,
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 
-create_tables()
+
+def create_tables() -> None:
+    Base.metadata.create_all(bind=engine)
 
 
 app = FastAPI(title="assistant")
@@ -27,18 +33,30 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["*"],
 )
-app.include_router(router=_router, prefix="/api/v1")
 
+app.include_router(router=message_router, prefix="/api/v1")
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    create_tables()
 
 
 @app.get("/")
 def read_root():
     return {"message": "Welcome to assistant API"}
 
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}
+
+
 if __name__ == "__main__":
     uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
         port=8000,
-        reload=True  # Equivale al debug=True para recargar al guardar cambios
+        reload=True,  # Recarga al guardar cambios
+        reload_dirs=["app"],  # Vigila solo el código de la app (evita recargas por temp/)
     )

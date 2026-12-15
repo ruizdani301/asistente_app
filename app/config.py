@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     verify_token: str
     api_version: str
     database_url: str 
+    api_key_groq: str
 
     model_config = SettingsConfigDict(
         env_file=".env",
