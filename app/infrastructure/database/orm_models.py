@@ -50,15 +50,14 @@ class Reminder(Base):
 
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
-    date_reminder: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
+    reminder_date: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
     )
     status: Mapped[ReminderStatus] = mapped_column(
         Enum(ReminderStatus, name="reminder_status", native_enum=False),
         default=ReminderStatus.PENDING,
         nullable=False,
     )
-    time_reminder: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -71,5 +70,3 @@ class Reminder(Base):
 
     created_by_user: Mapped["User"] = relationship(back_populates="reminders")
 
-    def __repr__(self) -> str:
-        return f"<Reminder id={self.id} title={self.title!r} status={self.status}>"

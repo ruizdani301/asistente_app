@@ -8,6 +8,7 @@ from app.config import settings
 from app.infrastructure.database.implement.message_implement import MessageImplement
 from app.infrastructure.database.session import SessionLocal
 from app.infrastructure.ai.groq_transcriber import GroqTranscriber
+from app.infrastructure.ai.groq_structure_response import EstructureResponse
 
 logger = getLogger(__name__)
 
@@ -17,7 +18,8 @@ message = APIRouter(tags=["message"])
 def register_message() -> ProcessMessageService:
     repo = MessageImplement(SessionLocal)
     transcriber = GroqTranscriber(settings.api_key_groq)
-    return ProcessMessageService(repo, transcriber)
+    structure_response = EstructureResponse(settings.api_key_groq, settings.ai_model)
+    return ProcessMessageService(repo, transcriber, structure_response)
 
 
 @message.get("/webhook")
@@ -43,8 +45,6 @@ async def receive_message(
     data = await request.json()
     logger.info("[API] Webhook recibido en /webhook")
     logger.info(f"[API] Payload keys: {list(data.keys())}")
-    # importar la clase de servicio con el metodo de servicio
-    # procesar el mensaje recibido
     response = await messageservice.process_message(
         data, background_tasks=background_tasks
     )

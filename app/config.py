@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     api_version: str
     database_url: str 
     api_key_groq: str
+    ai_model: str
 
     model_config = SettingsConfigDict(
         env_file=".env",
