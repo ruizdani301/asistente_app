@@ -8,6 +8,7 @@ class ReminderStatus(str, Enum):
     PENDING = "pending"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+    NOTIFIED = "notified"  # ya se envió el recordatorio por WhatsApp
 
 
 @dataclass(kw_only=True)

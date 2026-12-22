@@ -4,19 +4,12 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.infrastructure.database import orm_models  # noqa: F401 - register models
-from app.infrastructure.database.base import Base
-from app.infrastructure.database.session import engine
 from app.interface.api.message import message as message_router
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
-
-
-def create_tables() -> None:
-    Base.metadata.create_all(bind=engine)
 
 
 app = FastAPI(title="assistant")
@@ -35,11 +28,6 @@ app.add_middleware(
 )
 
 app.include_router(router=message_router, prefix="/api/v1")
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    create_tables()
 
 
 @app.get("/")

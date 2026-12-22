@@ -14,6 +14,11 @@ class EstructureJsonResponse(ABC):
     """Puerto de dominio para servicios de extracción de recordatorios."""
 
     @abstractmethod
-    def extract_reminder(self, message: str) -> dict:
+    def extract_reminder(
+        self,
+        message: str,
+        pending_context: dict | None = None,
+        pending_reminders: list[dict] | None = None,
+    ) -> dict:
         """Extrae los datos del recordatorio desde un mensaje de texto."""
         raise NotImplementedError

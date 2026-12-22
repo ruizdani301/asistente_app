@@ -1,12 +1,25 @@
-from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from enum import Enum
-from datetime import datetime
 from zoneinfo import ZoneInfo
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.config import settings
 from app.domain.models import ReminderStatus
 
-BOGOTA_TZ = ZoneInfo("America/Bogota")
+
+def get_app_timezone() -> ZoneInfo:
+    """Zona horaria configurada para la app (independiente del país)."""
+    return ZoneInfo(settings.app_timezone)
+
+
+class ReminderAction(str, Enum):
+    CREATE = "create"
+    UPDATE = "update"
+    CANCEL = "cancel"      # el usuario no quiere que se le recuerde (no se ejecuta)
+    COMPLETE = "complete"  # el usuario ya lo hizo
+    LIST = "list"
+    NONE = "none"
 
 
 class ReminderExtract(BaseModel):
@@ -16,16 +29,46 @@ class ReminderExtract(BaseModel):
     )
 
     is_reminder: bool = Field(
-        description="True si el mensaje expresa una intención de recordatorio, False si es un saludo o charla casual"
+        description="True si el mensaje expresa intención relacionada con recordatorios (crear, actualizar, cancelar, listar), False si es saludo/charla casual"
+    )
+    action: ReminderAction = Field(
+        default=ReminderAction.CREATE,
+        description="Acción solicitada: create, update, cancel, complete, list o none",
+    )
+    target_ref: str | None = Field(
+        default=None,
+        description=(
+            "Referencia al recordatorio objetivo cuando action es update/cancel/complete. "
+            "Puede ser el código mencionado por el usuario (ej. '3', '#3') o una pista textual. "
+            "Null si no aplica."
+        ),
     )
     title: str = Field(
-        description="Título corto del recordatorio (ej. Recoger a mi hija)"
+        description="Título corto del recordatorio. Vacío si no aplica."
     )
     description: str = Field(
-        description="Detalle completo de lo que el usuario debe recordar"
+        description="Detalle del recordatorio. Vacío si no aplica."
     )
-    reminder_date: datetime = Field(
-        description="Fecha y hora exacta del recordatorio en formato ISO 8601 (ej. 2026-12-17T09:00:00-05:00)"
+    reminder_date: datetime | None = Field(
+        default=None,
+        description=(
+            "Fecha y hora exacta del recordatorio en ISO 8601 con el offset de la zona horaria configurada. "
+            "Debe ser null cuando no aplica (none/list/cancel/complete) o cuando needs_clarification es true."
+        ),
+    )
+    needs_clarification: bool = Field(
+        default=False,
+        description=(
+            "True cuando falta un dato necesario (hora ambigua, o no se sabe qué recordatorio actualizar/cancelar) "
+            "y se requiere confirmar con el usuario."
+        ),
+    )
+    clarification_question: str | None = Field(
+        default=None,
+        description=(
+            "Pregunta corta para pedir confirmación/aclaración al usuario cuando needs_clarification es true. "
+            "Debe ser null cuando no se requiere aclaración."
+        ),
     )
     status: ReminderStatus = Field(
         default=ReminderStatus.PENDING,
@@ -34,11 +77,15 @@ class ReminderExtract(BaseModel):
 
     @field_validator("reminder_date", mode="after")
     @classmethod
-    def ensure_bogota_timezone(cls, value: datetime) -> datetime:
-        """Asegura que la fecha siempre tenga zona horaria de Colombia."""
+    def ensure_app_timezone(cls, value: datetime | None) -> datetime | None:
+        """Normaliza la fecha a la zona horaria configurada de la app."""
+        if value is None:
+            return value
+        tz = get_app_timezone()
         if value.tzinfo is None:
-            return value.replace(tzinfo=BOGOTA_TZ)
-        return value.astimezone(BOGOTA_TZ)
+            # Si el modelo no envía tz, asumimos la zona configurada.
+            return value.replace(tzinfo=tz)
+        return value.astimezone(tz)
 
 
 class Process_data(BaseModel):

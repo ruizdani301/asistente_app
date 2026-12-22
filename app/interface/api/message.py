@@ -48,5 +48,6 @@ async def receive_message(
     response = await messageservice.process_message(
         data, background_tasks=background_tasks
     )
+    print(f"[API] Respuesta del servicio: {response}")
     logger.info(f"[API] Respuesta del servicio: {response}")
     return response

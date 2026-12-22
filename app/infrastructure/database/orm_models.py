@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, Uuid, func
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.domain.models import ReminderStatus
@@ -32,6 +32,11 @@ class User(Base):
         back_populates="created_by_user",
         cascade="all, delete-orphan",
     )
+    pending_clarification: Mapped["PendingClarification | None"] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
 
     def __repr__(self) -> str:
         return f"<User id={self.id} phone_number={self.phone_number!r}>"
@@ -39,6 +44,9 @@ class User(Base):
 
 class Reminder(Base):
     __tablename__ = "reminders"
+    __table_args__ = (
+        UniqueConstraint("created_by_user_id", "code", name="uq_reminders_user_code"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     created_by_user_id: Mapped[uuid.UUID] = mapped_column(
@@ -47,6 +55,8 @@ class Reminder(Base):
         nullable=False,
         index=True,
     )
+    # Código corto por usuario (visible para WhatsApp). No es el UUID.
+    code: Mapped[int] = mapped_column(Integer, nullable=False)
 
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -69,4 +79,36 @@ class Reminder(Base):
     )
 
     created_by_user: Mapped["User"] = relationship(back_populates="reminders")
+
+
+class PendingClarification(Base):
+    """Aclaración pendiente (hora ambigua o referencia ambigua) por usuario."""
+
+    __tablename__ = "pending_clarifications"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(String(20), nullable=False, default="create")
+    target_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    original_message: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    clarification_question: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="pending_clarification")
 
