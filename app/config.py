@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,16 @@ class Settings(BaseSettings):
     ai_model: str
     # Zona horaria IANA para interpretar y guardar recordatorios (ej. America/Mexico_City)
     app_timezone: str = "America/Bogota"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_database_url(cls, url: str) -> str:
+        # Railway puede entregar postgres:// o postgresql://; forzamos el driver psycopg2.
+        if url.startswith("postgres://"):
+            return url.replace("postgres://", "postgresql+psycopg2://", 1)
+        if url.startswith("postgresql://"):
+            return url.replace("postgresql://", "postgresql+psycopg2://", 1)
+        return url
 
     model_config = SettingsConfigDict(
         env_file=".env",

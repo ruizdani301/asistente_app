@@ -106,3 +106,39 @@ Notas:
 - Asegúrate de que la API y el worker usen el mismo `.env`/`DATABASE_URL`.
 - El worker solo **despacha** recordatorios vencidos; crear/actualizar/cancelar se hace por el chat (webhook).
 - Si necesitas más robustez (estado intermedio `SENDING`, backoff de reintentos, métricas), se puede endurecer sobre este mismo diseño.
+
+## Producción (Docker / Docker Compose)
+
+Esta opción levanta **2 servicios** con la misma imagen (opción recomendada):
+- `api`: sirve la API/webhook (`uvicorn`).
+- `worker`: proceso global que revisa recordatorios vencidos cada 60s y los envía por WhatsApp.
+
+### Archivos necesarios (en la raíz)
+- `Dockerfile`
+- `docker-compose.yml`
+- `.dockerignore`
+- `.env` (no se copia en la imagen; se inyecta en runtime)
+
+### Cómo ejecutarlo
+
+```bash
+# 1) Construir la imagen
+docker compose build
+
+# 2) Aplicar migraciones (una vez, contra la misma BD del .env)
+docker compose run --rm api alembic upgrade head
+
+# 3) Levantar ambos servicios
+docker compose up -d
+
+# Ver logs
+docker compose logs -f api
+docker compose logs -f worker
+```
+
+### Notas
+- `api` expone el puerto `8000` (`/health`, webhook en `/api/v1/webhook`).
+- `worker` corre en loop (`python -m app.worker --interval 60`); `restart: unless-stopped` lo reinicia si se cae.
+- Ambos servicios comparten el mismo `.env` y la misma `DATABASE_URL`.
+- No hornear secretos en la imagen: usar `env_file`/variables de entorno.
+- Si la BD es externa (p. ej. Supabase/host), ambos contenedores deben poder alcanzarla por `DATABASE_URL`.
