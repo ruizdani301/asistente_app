@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 from groq import Groq
 
 from app.config import settings
+from app.infrastructure.ai.observability import track_model
 from app.interface.schemas import ReminderExtract
 
 
@@ -91,19 +92,30 @@ class EstructureResponse:
         else:
             messages.append({"role": "user", "content": message})
 
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "reminder_extract",
-                    "strict": True,
-                    "schema": schema,
+        with track_model("extraer-recordatorio", self.model) as generation:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "reminder_extract",
+                        "strict": True,
+                        "schema": schema,
+                    },
                 },
-            },
-            temperature=0,
-        )
+                temperature=0,
+            )
+
+            usage = response.usage
+            if usage:
+                generation.update(
+                    usage_details={
+                        "input": usage.prompt_tokens,
+                        "output": usage.completion_tokens,
+                        "total": usage.total_tokens,
+                    }
+                )
 
         content = response.choices[0].message.content
 
