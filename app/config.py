@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     # Zona horaria IANA para interpretar y guardar recordatorios (ej. America/Mexico_City)
     app_timezone: str = "America/Bogota"
 
+    # Langfuse (opcional): sin las dos claves no se registra el consumo.
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+
     @field_validator("database_url", mode="before")
     @classmethod
     def normalize_database_url(cls, url: str) -> str:
