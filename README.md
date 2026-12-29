@@ -5,8 +5,7 @@ Resumen rápido del flujo de datos
 2. application/ ejecuta el caso de uso apoyándose en las reglas de domain/.
 3. infrastructure/database/ guarda o lee en PostgreSQL/Supabase usando orm_models.py y devuelve entidades limpias de domain/models.py.
 ¿Te gustaría ver un ejemplo completo de interfaces/api/ (FastAPI + Pydantic) conectado a esta estructura o prefieres revisar cómo configurar connection.py para Supabase?
-
-``
+```
 mi_proyecto/
 ├── pyproject.toml                  # Dependencias (Poetry/pip) y herramientas
 ├── .env                            # Credenciales (URL de Postgres / Supabase)
@@ -38,10 +37,21 @@ mi_proyecto/
 └── tests/
     ├── unit/                       # Pruebas rápidas a domain y application (sin BD)
     └── integration/                # Pruebas a infra
-``# asistente_app
+```
 # asistente_app
-# asistente_app
-# asistente_app
+
+Asistente por WhatsApp para agendar recordatorios (texto/voz) con persistencia en PostgreSQL y envío automático.
+
+**Despliegue:** la aplicación ya está desplegada en **Railway** (`api` + `worker`), usando la misma imagen Docker y variables de entorno.
+
+## Integraciones futuras
+
+- Seguimiento de agendamientos (estado, confirmaciones y reprogramaciones).
+- Respuestas por voz.
+- Llamadas.
+- Resumen de documentos.
+- Integración con sistemas de facturación electrónica.
+
 
 ## Cómo levantar el servicio (API)
 
