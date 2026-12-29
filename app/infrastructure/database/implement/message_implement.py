@@ -1,11 +1,17 @@
 from datetime import datetime, timezone
 from logging import getLogger
+from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.domain.models import ReminderStatus
-from app.infrastructure.database.orm_models import PendingClarification, Reminder, User
+from app.domain.models import GoogleCredentialsEntity, ReminderStatus, UserCalendarContext
+from app.infrastructure.database.orm_models import (
+    PendingClarification,
+    Reminder,
+    User,
+    UserGoogleCalendar,
+)
 from app.infrastructure.database.repositories import ProcessMessageRepository
 from app.interface.schemas import ReminderResponse
 
@@ -82,6 +88,7 @@ class MessageImplement(ProcessMessageRepository):
                     "reminder_id": str(new_reminder.id),
                     "reminder_code": new_reminder.code,
                     "user_id": str(user.id),
+                    "google_event_id": new_reminder.google_event_id,
                 }
 
             except Exception:
@@ -235,9 +242,12 @@ class MessageImplement(ProcessMessageRepository):
                 session.refresh(reminder)
                 return {
                     "status": "updated",
+                    "reminder_id": str(reminder.id),
                     "code": reminder.code,
                     "title": reminder.title,
+                    "description": reminder.description,
                     "reminder_date": reminder.reminder_date,
+                    "google_event_id": reminder.google_event_id,
                 }
             except Exception:
                 session.rollback()
@@ -269,6 +279,7 @@ class MessageImplement(ProcessMessageRepository):
                     "code": reminder.code,
                     "title": reminder.title,
                     "new_status": status.value,
+                    "google_event_id": reminder.google_event_id,
                 }
             except Exception:
                 session.rollback()
@@ -330,5 +341,63 @@ class MessageImplement(ProcessMessageRepository):
             except Exception:
                 session.rollback()
                 logger.exception("[DB] Error al reponer recordatorio a PENDING")
+                raise
+
+    def get_or_create_user_calendar_context(
+        self,
+        *,
+        phone_number: str,
+        name: str | None,
+        wba_number_id: str,
+        wba_id: str,
+    ) -> UserCalendarContext:
+        """Asegura que el usuario exista y devuelve id, timezone y credenciales Google."""
+        with self.session_factory() as session:
+            try:
+                user = self._get_or_create_user(
+                    session,
+                    phone_number=phone_number,
+                    name=name,
+                    wba_number_id=wba_number_id,
+                    wba_id=wba_id,
+                )
+                session.commit()
+                google = session.scalar(
+                    select(UserGoogleCalendar).where(
+                        UserGoogleCalendar.user_id == user.id
+                    )
+                )
+                credentials = None
+                if google and google.is_active and google.google_refresh_token:
+                    credentials = GoogleCredentialsEntity(
+                        user_id=google.user_id,
+                        access_token=google.google_access_token,
+                        refresh_token=google.google_refresh_token,
+                        token_expiry=google.google_token_expiry,
+                        google_calendar_id=google.google_calendar_id,
+                        is_active=google.is_active,
+                    )
+                return UserCalendarContext(
+                    user_id=user.id,
+                    timezone=user.timezone,
+                    google_credentials=credentials,
+                )
+            except Exception:
+                session.rollback()
+                logger.exception("[DB] Error al obtener contexto de calendario del usuario")
+                raise
+
+    def set_reminder_google_event_id(
+        self, *, reminder_id: UUID, google_event_id: str
+    ) -> None:
+        with self.session_factory() as session:
+            try:
+                reminder = session.get(Reminder, reminder_id)
+                if reminder:
+                    reminder.google_event_id = google_event_id
+                    session.commit()
+            except Exception:
+                session.rollback()
+                logger.exception("[DB] Error al asociar google_event_id al recordatorio")
                 raise
 

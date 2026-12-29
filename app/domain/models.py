@@ -39,3 +39,23 @@ class Reminder:
     def mark_cancelled(self) -> None:
         self.status = ReminderStatus.CANCELLED
         self.updated_at = datetime.now(timezone.utc)
+
+
+
+@dataclass
+class GoogleCredentialsEntity:
+    user_id: UUID
+    access_token: str
+    refresh_token: str | None
+    token_expiry: datetime | None
+    google_calendar_id: str = "primary"
+    is_active: bool = True
+
+
+@dataclass(kw_only=True)
+class UserCalendarContext:
+    """Datos del usuario necesarios para sincronizar con Google Calendar."""
+
+    user_id: UUID
+    timezone: str
+    google_credentials: GoogleCredentialsEntity | None = None

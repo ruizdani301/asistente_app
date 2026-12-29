@@ -1,7 +1,8 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
+from uuid import UUID
 
-from app.domain.models import ReminderStatus
+from app.domain.models import ReminderStatus, UserCalendarContext
 
 
 class ProcessMessageRepository(ABC):
@@ -66,4 +67,23 @@ class ProcessMessageRepository(ABC):
     @abstractmethod
     def mark_reminder_pending(self, reminder_id) -> None:
         """Revierte un recordatorio a PENDING (para reintentar envío)."""
+        pass
+
+    @abstractmethod
+    def get_or_create_user_calendar_context(
+        self,
+        *,
+        phone_number: str,
+        name: str | None,
+        wba_number_id: str,
+        wba_id: str,
+    ) -> UserCalendarContext:
+        """Asegura que el usuario exista y devuelve id, timezone y credenciales Google."""
+        pass
+
+    @abstractmethod
+    def set_reminder_google_event_id(
+        self, *, reminder_id: UUID, google_event_id: str
+    ) -> None:
+        """Asocia el ID del evento de Google Calendar a un recordatorio."""
         pass

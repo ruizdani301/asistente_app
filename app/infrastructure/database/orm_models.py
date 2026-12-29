@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.domain.models import ReminderStatus
@@ -18,6 +18,9 @@ class User(Base):
     name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     wba_number_id: Mapped[str] = mapped_column(String(32), nullable=False)
     wba_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    timezone: Mapped[str] = mapped_column(
+        String(64), default="America/Bogota", server_default="America/Bogota", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -33,6 +36,11 @@ class User(Base):
         cascade="all, delete-orphan",
     )
     pending_clarification: Mapped["PendingClarification | None"] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+    google_calendar: Mapped["UserGoogleCalendar | None"] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
         uselist=False,
@@ -67,6 +75,9 @@ class Reminder(Base):
         Enum(ReminderStatus, name="reminder_status", native_enum=False),
         default=ReminderStatus.PENDING,
         nullable=False,
+    )
+    google_event_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -111,4 +122,42 @@ class PendingClarification(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="pending_clarification")
+
+
+class UserGoogleCalendar(Base):
+    __tablename__ = "user_google_calendars"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+    google_access_token: Mapped[str] = mapped_column(Text, nullable=False)
+    google_refresh_token: Mapped[str] = mapped_column(Text, nullable=False)
+    google_token_expiry: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    google_calendar_id: Mapped[str] = mapped_column(
+        String(255), default="primary", server_default="primary", nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="google_calendar")
+
+    def __repr__(self) -> str:
+        return f"<UserGoogleCalendar id={self.id} user_id={self.user_id}>"
 

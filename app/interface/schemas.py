@@ -2,15 +2,15 @@ from datetime import datetime
 from enum import Enum
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from app.config import settings
 from app.domain.models import ReminderStatus
 
 
-def get_app_timezone() -> ZoneInfo:
-    """Zona horaria configurada para la app (independiente del país)."""
-    return ZoneInfo(settings.app_timezone)
+def get_app_timezone(tz_name: str | None = None) -> ZoneInfo:
+    """Zona horaria IANA del usuario (o la configurada para la app)."""
+    return ZoneInfo(tz_name or settings.app_timezone)
 
 
 class ReminderAction(str, Enum):
@@ -77,13 +77,15 @@ class ReminderExtract(BaseModel):
 
     @field_validator("reminder_date", mode="after")
     @classmethod
-    def ensure_app_timezone(cls, value: datetime | None) -> datetime | None:
-        """Normaliza la fecha a la zona horaria configurada de la app."""
+    def ensure_app_timezone(
+        cls, value: datetime | None, info: ValidationInfo
+    ) -> datetime | None:
+        """Normaliza la fecha a la zona horaria IANA del usuario."""
         if value is None:
             return value
-        tz = get_app_timezone()
+        tz = get_app_timezone((info.context or {}).get("timezone"))
         if value.tzinfo is None:
-            # Si el modelo no envía tz, asumimos la zona configurada.
+            # Si el modelo no envía tz, asumimos la zona del usuario.
             return value.replace(tzinfo=tz)
         return value.astimezone(tz)
 

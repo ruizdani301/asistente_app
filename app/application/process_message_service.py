@@ -1,9 +1,12 @@
+from datetime import datetime
 from logging import getLogger
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import requests
 
+from app.application.google_calendar_sync import GoogleCalendarSyncService
 from app.config import settings
 from app.domain.models import ReminderStatus
 from app.domain.ports import AudioTranscriber, EstructureJsonResponse
@@ -19,10 +22,17 @@ class ProcessMessageService:
     Servicio para procesar mensajes recibidos desde el webhook de WhatsApp Cloud API.
     """
 
-    def __init__(self, message_implement: ProcessMessageRepository, transcriber: AudioTranscriber, estructure_response: EstructureJsonResponse):
+    def __init__(
+        self,
+        message_implement: ProcessMessageRepository,
+        transcriber: AudioTranscriber,
+        estructure_response: EstructureJsonResponse,
+        calendar_sync: GoogleCalendarSyncService,
+    ):
         self.message_implement = message_implement
         self.transcriber = transcriber
         self.estructure_response = estructure_response
+        self.calendar_sync = calendar_sync
 
     def send_message(self, sender_number: str, number_id: str, text: str) -> dict:
         """Envía un mensaje de texto usando WhatsApp Cloud API."""
@@ -221,6 +231,24 @@ class ProcessMessageService:
         lines.append("Puedes cambiar o cancelar uno indicando su número (ej. 'cambia el #1 a las 9 pm' o 'cancela el #1').")
         return "\n".join(lines)
 
+    @staticmethod
+    def _is_connect_calendar_command(message: str) -> bool:
+        text = message.lower()
+        return "calendario" in text and any(
+            key in text
+            for key in ("conecta", "conectar", "vincula", "vincular", "autoriza", "autorizar", "enlace", "link")
+        )
+
+    def _auth_link_message(self, user_id: UUID, *, reason: str) -> str:
+        link = self.calendar_sync.build_auth_link(user_id)
+        if reason == "reconnect":
+            prefix = "Tu conexión con Google Calendar expiró o fue revocada. Vuelve a conectarla para agendar tus recordatorios:"
+        elif reason == "explicit":
+            prefix = "Conecta tu Google Calendar para agendar tus recordatorios automáticamente:"
+        else:
+            prefix = "Conecta tu Google Calendar para agendarlo también ahí:"
+        return f"{prefix}\n{link}"
+
     async def _finalize_reminder_flow(
         self,
         message_received: str,
@@ -235,6 +263,21 @@ class ProcessMessageService:
         Soporta: crear, listar, actualizar, cancelar/completar y aclaraciones pendientes.
         """
         try:
+            context = self.message_implement.get_or_create_user_calendar_context(
+                phone_number=sender_number,
+                name=name,
+                wba_number_id=wba_number_id,
+                wba_id=wba_id,
+            )
+
+            if self._is_connect_calendar_command(message_received):
+                self.send_message(
+                    sender_number,
+                    wba_number_id,
+                    self._auth_link_message(context.user_id, reason="explicit"),
+                )
+                return {"status": "auth_link_sent"}
+
             pending = self.message_implement.get_pending_clarification(sender_number)
             pending_reminders = self.message_implement.list_pending_reminders(sender_number)
 
@@ -242,6 +285,7 @@ class ProcessMessageService:
                 message_received,
                 pending_context=pending,
                 pending_reminders=pending_reminders,
+                user_timezone=context.timezone,
             )
 
             result = ReminderResponse(
@@ -332,11 +376,15 @@ class ProcessMessageService:
                     )
                 else:
                     verbo = "cancelé" if action == ReminderAction.CANCEL else "marqué como hecho"
-                    self.send_message(
-                        sender_number,
-                        wba_number_id,
-                        f"Listo, {verbo} el recordatorio #{res['code']}: '{res['title']}'.",
-                    )
+                    reply = f"Listo, {verbo} el recordatorio #{res['code']}: '{res['title']}'."
+                    google_event_id = res.get("google_event_id")
+                    creds = context.google_credentials
+                    if google_event_id and creds:
+                        if not self.calendar_sync.delete_event(creds, event_id=google_event_id):
+                            reply = f"{reply}\n{self._auth_link_message(context.user_id, reason='reconnect')}"
+                    elif google_event_id:
+                        reply = f"{reply}\n{self._auth_link_message(context.user_id, reason='connect')}"
+                    self.send_message(sender_number, wba_number_id, reply)
                 return res
 
             # ACTUALIZAR
@@ -385,11 +433,42 @@ class ProcessMessageService:
                 else:
                     # Usar la fecha nueva solicitada; fallback a la guardada en BD.
                     fecha = result.reminder.reminder_date or res.get("reminder_date")
-                    self.send_message(
-                        sender_number,
-                        wba_number_id,
-                        f"Listo, actualicé el recordatorio #{res['code']}: '{res['title']}' para el {self._format_reminder_date(fecha)}.",
+                    reply = (
+                        f"Listo, actualicé el recordatorio #{res['code']}: '{res['title']}' "
+                        f"para el {self._format_reminder_date(fecha)}."
                     )
+                    creds = context.google_credentials
+                    google_event_id = res.get("google_event_id")
+                    if creds and fecha:
+                        summary = res["title"]
+                        description = res.get("description") or ""
+                        if google_event_id:
+                            new_event_id = self.calendar_sync.update_event(
+                                creds,
+                                event_id=google_event_id,
+                                summary=summary,
+                                description=description,
+                                start=fecha,
+                                timezone=context.timezone,
+                            )
+                        else:
+                            new_event_id = self.calendar_sync.create_event(
+                                creds,
+                                summary=summary,
+                                description=description,
+                                start=fecha,
+                                timezone=context.timezone,
+                            )
+                            if new_event_id:
+                                self.message_implement.set_reminder_google_event_id(
+                                    reminder_id=UUID(res["reminder_id"]),
+                                    google_event_id=new_event_id,
+                                )
+                        if not new_event_id:
+                            reply = f"{reply}\n{self._auth_link_message(context.user_id, reason='reconnect')}"
+                    elif google_event_id:
+                        reply = f"{reply}\n{self._auth_link_message(context.user_id, reason='connect')}"
+                    self.send_message(sender_number, wba_number_id, reply)
                 return res
 
             # CREAR (flujo existente)
@@ -401,13 +480,30 @@ class ProcessMessageService:
                 code = saved.get("reminder_code") if isinstance(saved, dict) else None
                 code_txt = f" #{code}" if code else ""
                 fecha_str = self._format_reminder_date(result.reminder.reminder_date)
-                self.send_message(
-                    sender_number,
-                    wba_number_id,
+                reply = (
                     f"Listo, agendé el recordatorio{code_txt}: '{result.reminder.title}' para el {fecha_str}. "
                     f"(Para cambiarlo o cancelarlo usa #{code})." if code else
-                    f"Listo, agendé el recordatorio: '{result.reminder.title}' para el {fecha_str}.",
+                    f"Listo, agendé el recordatorio: '{result.reminder.title}' para el {fecha_str}."
                 )
+                creds = context.google_credentials
+                if creds:
+                    event_id = self.calendar_sync.create_event(
+                        creds,
+                        summary=result.reminder.title,
+                        description=result.reminder.description,
+                        start=result.reminder.reminder_date,
+                        timezone=context.timezone,
+                    )
+                    if event_id:
+                        self.message_implement.set_reminder_google_event_id(
+                            reminder_id=UUID(saved["reminder_id"]),
+                            google_event_id=event_id,
+                        )
+                    else:
+                        reply = f"{reply}\n{self._auth_link_message(context.user_id, reason='reconnect')}"
+                else:
+                    reply = f"{reply}\n{self._auth_link_message(context.user_id, reason='connect')}"
+                self.send_message(sender_number, wba_number_id, reply)
             elif not result.reminder.is_reminder:
                 if pending:
                     self.message_implement.delete_pending_clarification(sender_number)

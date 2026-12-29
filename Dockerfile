@@ -22,4 +22,5 @@ COPY . .
 EXPOSE 8000
 
 # Comando por defecto: API. El worker se ejecuta con otro command en docker-compose.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+#CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

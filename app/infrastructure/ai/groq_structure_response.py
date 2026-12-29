@@ -20,12 +20,14 @@ class EstructureResponse:
         message: str,
         pending_context: dict | None = None,
         pending_reminders: list[dict] | None = None,
+        user_timezone: str | None = None,
     ) -> ReminderExtract:
         schema = ReminderExtract.model_json_schema()
         # Groq strict mode requiere que 'required' incluya todas las propiedades.
         schema["required"] = list(schema["properties"].keys())
 
-        tz = ZoneInfo(settings.app_timezone)
+        tz_name = user_timezone or settings.app_timezone
+        tz = ZoneInfo(tz_name)
         now = datetime.now(tz)
         now_text = now.strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
         offset = now.strftime("%z")  # ej. -0500
@@ -47,12 +49,12 @@ class EstructureResponse:
         system_prompt = (
             "Eres un asistente que gestiona recordatorios del usuario (crear, listar, actualizar, cancelar, completar).\n"
             f"Fecha y hora actual: {now_text}.\n"
-            f"Zona horaria configurada: {settings.app_timezone} (offset {offset_iso}).\n"
+            f"Zona horaria del usuario: {tz_name} (offset {offset_iso}).\n"
             f"{reminders_context}\n"
             "Reglas:\n"
             "- Interpreta fechas relativas ('mañana', 'hoy', 'en 2 horas', 'el viernes') respecto a la fecha/hora actual indicada.\n"
             f"- Cuando des una fecha/hora, usa ISO 8601 con el offset {offset_iso} "
-            f"(ejemplo: {now.strftime('%Y-%m-%dT%H:%M:%S')}{offset_iso}). No uses UTC/Z salvo que la zona configurada sea UTC.\n"
+            f"(ejemplo: {now.strftime('%Y-%m-%dT%H:%M:%S')}{offset_iso}). No uses UTC/Z salvo que la zona del usuario sea UTC.\n"
             "- Convierte expresiones de hora a 24h: 'de la mañana/madrugada/AM' => AM; "
             "'de la tarde/de la noche/PM' => PM. '12 de la noche' = 00:00, '12 del día/mediodía' = 12:00. "
             "Si la hora ya viene en 24h (ej. 20:00), respétala.\n"
@@ -119,4 +121,6 @@ class EstructureResponse:
 
         content = response.choices[0].message.content
 
-        return ReminderExtract.model_validate_json(content or "{}")
+        return ReminderExtract.model_validate_json(
+            content or "{}", context={"timezone": tz_name}
+        )

@@ -3,10 +3,15 @@ from logging import getLogger
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 
+from app.application.google_calendar_sync import GoogleCalendarSyncService
 from app.application.process_message_service import ProcessMessageService
 from app.config import settings
+from app.infrastructure.database.implement.google_implement_token import (
+    GoogleCalendarImplement,
+)
 from app.infrastructure.database.implement.message_implement import MessageImplement
 from app.infrastructure.database.session import SessionLocal
+from app.infrastructure.google.calendar_service import GoogleCalendarEventService
 from app.infrastructure.ai.groq_transcriber import GroqTranscriber
 from app.infrastructure.ai.groq_structure_response import EstructureResponse
 
@@ -17,9 +22,13 @@ message = APIRouter(tags=["message"])
 
 def register_message() -> ProcessMessageService:
     repo = MessageImplement(SessionLocal)
+    credentials_repo = GoogleCalendarImplement(SessionLocal)
+    calendar_sync = GoogleCalendarSyncService(
+        GoogleCalendarEventService(), credentials_repo
+    )
     transcriber = GroqTranscriber(settings.api_key_groq)
     structure_response = EstructureResponse(settings.api_key_groq, settings.ai_model)
-    return ProcessMessageService(repo, transcriber, structure_response)
+    return ProcessMessageService(repo, transcriber, structure_response, calendar_sync)
 
 
 @message.get("/webhook")
