@@ -147,3 +147,8 @@ docker compose logs -f worker
 - Llamadas.
 - Resumen de documentos.
 - Integración con sistemas de facturación electrónica.
+
+## Deuda técnica
+
+- `build_worker()` en `app/worker.py` instancia `ProcessMessageService` únicamente para reutilizar `send_message`, por lo que debe pasarle `calendar_sync` (y además crea `GroqTranscriber` y `EstructureResponse`) sin usar ninguna de esas dependencias. Si cambia el constructor de `ProcessMessageService`, el worker puede volver a romperse al arrancar (esto ya causó un `TypeError` en el despliegue).
+- Refactor pendiente: extraer `send_message` a un cliente/servicio de WhatsApp independiente (o hacer `calendar_sync` opcional en `ProcessMessageService`) para que `ReminderWorker` reciba solo la función de envío, dejar el worker sin dependencias de IA ni Calendar y añadir una prueba de `build_worker()` que valide el arranque antes de desplegar.
